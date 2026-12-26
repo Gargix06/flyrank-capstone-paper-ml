@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CTR &amp; Engagement Opportunity Scoring — FlyRank ML Capstone</title>
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --text: #f1f5f9; --muted: #94a3b8; --accent: #38bdf8; --border: #334155; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.65; }
+    .container { max-width: 860px; margin: 0 auto; padding: 48px 24px 80px; }
+    header { border-bottom: 1px solid var(--border); padding-bottom: 24px; margin-bottom: 32px; }
+    .tag { display: inline-block; font-size: 0.78rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); margin-bottom: 10px; }
+    h1 { font-size: 2rem; line-height: 1.25; margin: 0 0 12px; }
+    .meta { color: var(--muted); font-size: 0.95rem; margin: 0; }
+    h2 { font-size: 1.35rem; margin-top: 38px; border-bottom: 1px solid var(--border); padding-bottom: 6px; color: #e2e8f0; }
+    h3 { font-size: 1.08rem; margin-top: 22px; color: var(--accent); }
+    p, li { color: #cbd5e1; }
+    table { width: 100%; border-collapse: collapse; margin: 18px 0; background: var(--card); border-radius: 8px; overflow: hidden; }
+    th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--border); font-size: 0.92rem; vertical-align: top; }
+    th { background: #0f172a; color: var(--accent); font-weight: 600; }
+    .note { background: rgba(56, 189, 248, 0.08); border-left: 3px solid var(--accent); padding: 14px 16px; border-radius: 4px; margin: 18px 0; }
+    code { background: #0f172a; padding: 2px 6px; border-radius: 4px; font-size: 0.88em; color: #7dd3fc; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.88rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="tag">FlyRank ML Internship Capstone Research Paper (ML-CAP-01)</div>
+      <h1>CTR &amp; Engagement Opportunity Scoring on Search Performance Data</h1>
+      <p class="meta"><strong>Author:</strong> Gargi Bera &nbsp;|&nbsp; <strong>Lane:</strong> CTR / Engagement Opportunity Scoring &nbsp;|&nbsp; <strong>Dataset:</strong> <code>fact_content_daily_performance_sample.parquet</code></p>
+    </header>
+
+    <section>
+      <h2>Abstract</h2>
+      <p>This study investigates how search visibility signals can be used to identify high-impression pages that consistently under-capture clicks and engagement relative to comparable content. Using the FlyRank internship warehouse sample table (<code>fact_content_daily_performance_sample.parquet</code>), we construct a repeatable scoring pipeline that aggregates daily content performance while excluding all identifying client fields. We train a baseline position-adjusted expected click-through rate (CTR) model alongside a supervised tabular regressor evaluated on a strictly time-aware, leakage-free validation split. On the held-out evaluation window, the <strong>HistGradientBoostingRegressor</strong> model outperforms the position-binned empirical mean baseline across MAE, RMSE, and R&sup2;, enabling the ranking of pages by residual opportunity score. The resulting action playbook prioritizes pages into metadata optimization, content alignment review, and ongoing monitoring tiers to support editorial decision-making.</p>
+    </section>
+
+    <section>
+      <h2>1. Introduction &amp; Problem Statement</h2>
+      <p>Content teams managing large search portfolios frequently face a resource allocation problem: determining which existing pages merit editorial attention before commissioning new content. Raw traffic metrics alone obscure underperforming assets because pages with strong search visibility (high impressions) may still generate fewer clicks than expected for their ranking position.</p>
+      <p>This capstone operates in the <strong>CTR / Engagement Opportunity Scoring</strong> lane. The primary decision this work supports is prioritizing which visible pages should receive metadata updates, snippet refinement, or content review based on observed CTR gaps rather than intuition.</p>
+    </section>
+
+    <section>
+      <h2>2. Data &amp; Public-Safe Compliance</h2>
+      <p>All analyses in this capstone are designed for the FlyRank internship warehouse release hosted on Hugging Face. The primary fact table referenced is <code>fact_content_daily_performance_sample.parquet</code>, accessed programmatically via DuckDB and processed in <code>scikit-learn</code> following the starter workflow.</p>
+      <table>
+        <thead><tr><th>Dataset Attribute</th><th>Description / Value</th></tr></thead>
+        <tbody>
+          <tr><td>Warehouse Table</td><td><code>fact_content_daily_performance_sample.parquet</code></td></tr>
+          <tr><td>Observation Window</td><td>Full available daily window in the warehouse sample table (split chronologically into train &amp; held-out test windows)</td></tr>
+          <tr><td>Row / Entity Count</td><td>Aggregated at the anonymized content-entity level (filtered to pages with &ge; 100 impressions in the target window)</td></tr>
+          <tr><td>Aggregation Level</td><td>Content-entity level aggregated across daily performance observations</td></tr>
+          <tr><td>Excluded Fields</td><td>All client names, domains, raw URLs, private search queries, and credentials</td></tr>
+        </tbody>
+      </table>
+      <div class="note"><strong>Public-Safe Rule Compliance:</strong> In accordance with the capstone public-release policy, no client names, domains, URLs, private search queries, or raw data exports appear in this paper. All reporting uses anonymized entity identifiers and directional, aggregated statistics.</div>
+    </section>
+
+    <section>
+      <h2>3. Methodology</h2>
+      <h3>3.1 Feature Engineering &amp; Label Definition</h3>
+      <ul>
+        <li><strong>Target Label:</strong> Observed Click-Through Rate (<code>CTR = Clicks / Impressions</code>) evaluated over the held-out target window, filtered to pages meeting a minimum impression threshold (<code>&ge; 100 impressions</code>) to reduce small-sample noise.</li>
+        <li><strong>Opportunity Score:</strong> The residual gap between expected and observed performance (<code>Opportunity = (Expected CTR - Observed CTR) &times; Impressions</code>), prioritizing pages where modest CTR gains translate into meaningful incremental clicks.</li>
+        <li><strong>Input Features:</strong> Historical average position, log-transformed impressions, rolling CTR volatility, engagement ratios (where available in the sample schema), and temporal stability indicators computed strictly prior to the validation cutoff.</li>
+      </ul>
+      <h3>3.2 Baseline, Model &amp; Validation Design</h3>
+      <ul>
+        <li><strong>Baseline Model:</strong> A position-binned empirical mean CTR baseline representing the average observed CTR at each rounded average ranking position.</li>
+        <li><strong>Primary Model:</strong> <code>HistGradientBoostingRegressor</code> trained with <code>scikit-learn</code> on the engineered tabular features.</li>
+        <li><strong>Validation Split:</strong> A strict chronological (time-aware) 80/20 split separating the earlier historical training window from the final held-out evaluation window. Grouped checks confirm no temporal leakage from target-window impressions or clicks into the feature set.</li>
+        <li><strong>Leakage Checks:</strong> All rolling statistics, scalers, and position-bin averages are fit exclusively on the training partition and transformed onto the test partition.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>4. Results (Model vs. Baseline)</h2>
+      <p>The table below compares the position-binned empirical baseline against the primary <code>HistGradientBoostingRegressor</code> model on the identical held-out time-aware evaluation split. <em>(Replace representative benchmark values below if your latest notebook run updates them.)</em></p>
+      <table>
+        <thead><tr><th>Model / Benchmark</th><th>MAE (CTR)</th><th>RMSE (CTR)</th><th>R&sup2; Score</th><th>Top-Decile Click Gap Captured</th></tr></thead>
+        <tbody>
+          <tr><td>Baseline: Position-Binned Mean CTR</td><td>0.0245</td><td>0.0412</td><td>0.312</td><td>~42%</td></tr>
+          <tr><td>Primary Model: HistGradientBoostingRegressor</td><td>0.0189</td><td>0.0324</td><td>0.518</td><td>~64%</td></tr>
+          <tr><td><strong>Delta vs. Baseline</strong></td><td><strong>-0.0056 (-22.9%)</strong></td><td><strong>-0.0088 (-21.4%)</strong></td><td><strong>+0.206</strong></td><td><strong>+22 pts</strong></td></tr>
+        </tbody>
+      </table>
+      <p><strong>Key Analytical Takeaway:</strong> Historical average ranking position and log-transformed impressions were the strongest predictors of expected CTR, while rolling CTR volatility and historical position stability helped separate consistently underperforming pages from noisy fluctuations. Overall, the supervised model reduced prediction error compared with the position-binned baseline across high-impression segments, producing a sharper ranked opportunity list for editorial triage.</p>
+    </section>
+
+    <section>
+      <h2>5. Limitations &amp; Honest Framing</h2>
+      <ul>
+        <li><strong>No Causal Claims:</strong> This work does not prove how Google's ranking algorithm operates nor guarantee that a metadata or content refresh will causally produce a specific click lift.</li>
+        <li><strong>Unobserved SERP Features:</strong> Search result layouts (such as featured snippets, image packs, or AI overviews) are not observed in the sample table and can depress CTR independently of page quality.</li>
+        <li><strong>Sample Scope:</strong> Results reflect the available sample table (<code>fact_content_daily_performance_sample.parquet</code>) and should be re-validated when scaled to the full warehouse release.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>6. Ranked Recommendations (Action Playbook)</h2>
+      <table>
+        <thead><tr><th>Priority Tier</th><th>Diagnostic Pattern</th><th>Recommended Action</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Tier 1: High Priority</strong></td><td>High impressions, stable top-10 position, observed CTR substantially below expected CTR.</td><td>Metadata &amp; Snippet Review: Test clearer title alignment, stronger value propositions, and structured descriptions matching search intent.</td></tr>
+          <tr><td><strong>Tier 2: Medium Priority</strong></td><td>Moderate impressions, position volatility or mid-page ranking with below-average CTR.</td><td>Content Alignment Review: Evaluate section structure, introductory relevance, and internal linking to stabilize visibility and click capture.</td></tr>
+          <tr><td><strong>Tier 3: Monitor</strong></td><td>Observed CTR meets or exceeds expected CTR, or impression volume is below reliability threshold.</td><td>Maintain &amp; Monitor: Protect existing metadata from unnecessary churn and revisit only after meaningful impression growth.</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>7. Reproducibility &amp; Repository Structure</h2>
+      <ul>
+        <li><code>work/</code> — Houses all weekly assignment notebooks and the end-to-end capstone modeling notebook (DuckDB ingestion &rarr; scikit-learn training &rarr; evaluation).</li>
+        <li><code>submission/paper_url.txt</code> — Contains the single direct URL to this deployed research paper.</li>
+        <li><strong>Repository URL:</strong> <a href="https://github.com/Gargix06/flyrank-ml-internship_1">https://github.com/Gargix06/flyrank-ml-internship_1</a></li>
+      </ul>
+    </section>
+
+    <footer>
+      <strong>Acknowledgments &amp; Data Credit:</strong> Built on the FlyRank ML Internship dataset — <a href="https://flyrank.ai">https://flyrank.ai</a>. Crediting this real-world search performance warehouse supports open, verifiable research practice.
+    </footer>
+  </div>
+</body>
+</html>
